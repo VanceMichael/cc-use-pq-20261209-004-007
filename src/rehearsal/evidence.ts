@@ -75,12 +75,14 @@ export function isolateEvidence(report: Rehearsal, input: ObservationWindow, req
   const affected = load.flatMap(row => row.windows.filter(span => span.state !== 'normal' && span.amount > 0)
     .flatMap(span => lamps.filter(lamp => lamp.circuit === row.circuit && lamp.start < span.end &&
       span.start < lamp.end && hasColour(lamp)).flatMap(lamp => lamp.tracks)));
+  const cues = report.cues.filter(cue => branchIds.has(cue.circuit) && from <= cue.at && cue.at < to);
   return {
     edition: report.edition,
     fingerprint: report.fingerprint,
     window:{ from,to },
     load,
     lamps,
+    cues,
     trackSources:[...new Set(affected)].sort(),
   };
 }

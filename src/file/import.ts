@@ -1,5 +1,5 @@
 import { CueError, code, natural } from './octets.js';
-import { encodeScore, MAX_RUNS, MAX_TICK, MAX_TRACKS, type RGB, type Run, type Track } from './score.js';
+import { encodeScore, MAX_CUES, MAX_RUNS, MAX_TICK, MAX_TRACKS, type Cue, type RGB, type Run, type Track } from './score.js';
 
 type Fields = Record<string, unknown>;
 
@@ -102,13 +102,62 @@ function buildTrack(value: unknown, lookup: Palette, index: number): Track {
   return { fixture,label:id,start,mode,runs };
 }
 
+const CUE_FIELD_ALIASES: Record<string, string[]> = {
+  id: ['id', 'name', 'cue', 'cueId'],
+  at: ['at', 'tick', 'time'],
+  fixture: ['fixture', 'device', 'lamp', 'target'],
+  colour: ['colour', 'color'],
+  level: ['level', 'brightness'],
+};
+
+const CUE_FIELDS = Object.values(CUE_FIELD_ALIASES).flat();
+
+function cueField(row: Fields, canonical: keyof typeof CUE_FIELD_ALIASES): unknown {
+  for (const name of CUE_FIELD_ALIASES[canonical]) {
+    if (name in row) {
+      return row[name];
+    }
+  }
+  return undefined;
+}
+
+function readCue(value: unknown, lookup: Palette, index: number): Cue {
+  const row = entry(value, `cue ${index + 1}`);
+  keys(row, CUE_FIELDS, `cue ${index + 1}`);
+  const id = code(cueField(row, 'id'), 'cue id');
+  const at = natural(cueField(row, 'at'), 'cue tick', MAX_TICK);
+  const fixture = code(cueField(row, 'fixture'), 'cue fixture');
+  const colourName = code(cueField(row, 'colour'), 'cue colour');
+  const colour = lookup.indices.get(colourName);
+  if (colour === undefined) {
+    throw new CueError('invalid', `cue ${id} names an unknown colour ${colourName}`);
+  }
+  const level = natural(cueField(row, 'level'), 'cue brightness', 63);
+  return { id, at, fixture, colour, level };
+}
+
+function readCues(input: Fields, lookup: Palette): Cue[] {
+  const declared = ['cues', 'commonCues', 'sharedCues', 'prompts', 'cueList']
+    .map(name => input[name])
+    .find(value => value !== undefined);
+  if (declared === undefined) {
+    return [];
+  }
+  if (!Array.isArray(declared)) {
+    throw new CueError('invalid', 'cues must be an array');
+  }
+  natural(declared.length, 'cue count', MAX_CUES);
+  return declared.map((value, index) => readCue(value, lookup, index));
+}
+
 export function packScript(value: unknown): Buffer {
   const input = entry(value, 'lighting script');
-  keys(input,['edition','title','producer','palette','tracks'],'lighting script');
+  keys(input, ['edition','title','producer','palette','tracks','cues','commonCues','sharedCues','prompts','cueList'],'lighting script');
   const edition = code(input.edition,'venue edition');
   const title = code(input.title,'score id');
   const producer = code(input.producer,'creative group');
   const colours = palette(input.palette);
   const tracks = list(input.tracks, 'tracks', MAX_TRACKS).map((value, index) => buildTrack(value,colours,index));
-  return encodeScore({ edition,title,producer,palette:colours.colours,tracks });
+  const cues = readCues(input, colours);
+  return encodeScore({ edition,title,producer,palette:colours.colours,tracks,cues });
 }

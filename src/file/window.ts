@@ -74,7 +74,11 @@ export function extractWindow(packet: Buffer, window: Window, newTitle: string, 
   if (!cropped.length) {
     throw new CueError('missing','selected range contains no score material');
   }
-  const derived = encodeScore({ ...score,title,tracks:cropped.map(({track}) => track) });
+  // Extraction re-times selected tracks to the window origin. Common cues are
+  // point declarations outside the track selection, so derived clips carry no
+  // cues rather than silently replaying an untranslated flash.
+  const { cues: _cues, ...scoreWithoutCues } = score;
+  const derived = encodeScore({ ...scoreWithoutCues,title,tracks:cropped.map(({track}) => track) });
   if (decodeScore(derived).fingerprint === prior) {
     throw new Error('extract failed to create a new score');
   }

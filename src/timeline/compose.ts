@@ -22,7 +22,7 @@ export interface LampSlice {
   tracks: string[];
 }
 
-function tint(rgb: RGB, level: number): RGB {
+export function tint(rgb: RGB, level: number): RGB {
   return [
     Math.round(rgb[0] * level / 63),
     Math.round(rgb[1] * level / 63),

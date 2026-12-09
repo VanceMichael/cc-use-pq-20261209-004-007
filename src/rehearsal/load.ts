@@ -2,6 +2,7 @@ import type { Circuit, Venue } from '../fixture/venue.js';
 import type { LampSlice } from '../timeline/compose.js';
 
 type LoadState = 'normal' | 'notice' | 'blocked';
+export type { LoadState };
 export interface PowerSlice {
   start: number;
   end: number;
@@ -20,16 +21,19 @@ export interface PowerReport {
   spans: PowerSlice[];
 }
 
-function loadOf(slice: LampSlice): number {
-  const ratings = slice.fixture.channels;
+export function loadUnits(colour: readonly [number, number, number], channels: readonly number[]): number {
   let units = 0;
-  for (const [index, channel] of slice.colour.entries()) {
-    units += channel * ratings[index];
+  for (const [index, channel] of channels.entries()) {
+    units += channel * colour[index];
   }
   return units;
 }
 
-function state(units: number, circuit: Circuit): LoadState {
+function loadOf(slice: LampSlice): number {
+  return loadUnits(slice.colour, slice.fixture.channels);
+}
+
+export function classifyLoad(units: number, circuit: Circuit): LoadState {
   if (units > circuit.hard * 255) {
     return 'blocked';
   }
@@ -58,7 +62,7 @@ function inspectCircuit(circuit: Circuit, edges: Map<number,number>): PowerRepor
       peak = total;
       peakTick = start;
     }
-    const classification = state(total, circuit);
+    const classification = classifyLoad(total, circuit);
     if (classification === 'notice') {
       noticeDuration += end - start;
     }

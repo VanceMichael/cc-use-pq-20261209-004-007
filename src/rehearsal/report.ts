@@ -3,6 +3,7 @@ import { decodeScore, MAX_TICK, type RGB } from '../file/score.js';
 import { admit, parseVenue, type Venue } from '../fixture/venue.js';
 import { compose } from '../timeline/compose.js';
 import { auditLoad, type PowerReport } from './load.js';
+import { collectCues, type CueOccurrence } from './cues.js';
 
 export interface LampView {
   id: string;
@@ -23,6 +24,12 @@ export interface Rehearsal {
   outcome: 'clear' | 'attention' | 'blocked';
   lamps: LampView[];
   load: PowerReport[];
+  /** Unique deduplicated common-cue occurrences for the admitted packet set. */
+  cues: CueOccurrence[];
+  /** Compatibility alias for callers using the "common cue" vocabulary. */
+  commonCues: CueOccurrence[];
+  /** Compatibility alias for callers using the "flash" vocabulary. */
+  flashes: CueOccurrence[];
 }
 
 export function rehearse(input: unknown, packets: Buffer[]): Rehearsal {
@@ -42,8 +49,15 @@ export function rehearse(input: unknown, packets: Buffer[]): Rehearsal {
   const lamps = snapshot.map(({ fixture, ...rest }) => ({
     id: fixture.id, zone: fixture.zone, circuit:fixture.circuit, ...rest,
   }));
+  const cues = collectCues(venue, received, lamps);
   const policy = venue.fixtures.map(row => ({ fixture:row.id, zone:row.zone, circuit:row.circuit }));
-  return { edition:venue.edition, fingerprint, scores, horizon, outcome, policy, lamps, load };
+  return { edition:venue.edition, fingerprint, scores, horizon, outcome, policy, lamps, load,
+    cues, commonCues:cues, flashes:cues };
+}
+
+/** Run the full rehearsal pipeline and return only the reviewed cue registry. */
+export function auditCues(input: unknown, packets: Buffer[]): CueOccurrence[] {
+  return rehearse(input, packets).cues;
 }
 
 export function viewAt(report: Rehearsal, tick: number, zone?: string) {
@@ -57,10 +71,14 @@ export function viewAt(report: Rehearsal, tick: number, zone?: string) {
   const active = new Map(report.lamps.filter(lamp => lamp.start <= tick && tick < lamp.end)
     .map(lamp => [lamp.id,lamp]));
   const relevant = report.policy.filter(item => zone === undefined || item.zone === zone);
+  const cues = report.cues.filter(cue => cue.at === tick && (zone === undefined || cue.zone === zone));
   return {
     tick,
     edition: report.edition,
     fingerprint: report.fingerprint,
+    cues,
+    commonCues: cues,
+    flashes: cues,
     lamps: relevant.map(item => {
       const lit = active.get(item.fixture);
       return { ...item, colour:lit?.colour ?? [0,0,0], tracks:lit?.tracks ?? [] };

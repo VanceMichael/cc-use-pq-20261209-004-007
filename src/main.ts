@@ -6,6 +6,7 @@ import { inspectCoverage } from './rehearsal/coverage.js';
 import { isolateEvidence } from './rehearsal/evidence.js';
 import { packScript } from './file/import.js';
 import { compareRehearsals } from './rehearsal/difference.js';
+import { summarizeCues } from './rehearsal/cues.js';
 import { decodeJson, readAtMost, writeReport } from './file/system.js';
 import { rehearse, scoreCatalogue, summarizeZones, viewAt } from './rehearsal/report.js';
 
@@ -15,11 +16,19 @@ const usage = [
   'npm start -- inspect PACK',
   'npm start -- audit VENUE REPORT PACK...',
   'npm start -- frame VENUE TICK ZONE-OR-ALL PACK...',
+  'npm start -- cues VENUE [TICK] [ZONE-OR-ALL] PACK...',
   'npm start -- pack SCRIPT PACK',
   'npm start -- extract PACK OUT TITLE FROM TO [TRACK...]',
   'npm start -- evidence VENUE FROM TO PACK...',
   'npm start -- compare VENUE BEFORE-PACK... -- AFTER-PACK...',
 ];
+
+const cueMethods = new Set([
+  'cues', 'cue', 'cue-list', 'cuelist', 'cueList',
+  'common-cues', 'common-cue', 'commonCues', 'commonCue',
+  'shared-cues', 'shared-cue', 'sharedCues', 'sharedCue',
+  'prompts', 'prompt', 'flash', 'flashes', 'cue-report', 'cueReport',
+]);
 
 async function packets(paths: string[]): Promise<Buffer[]> {
   natural(paths.length, 'number of score paths', 16, 1);
@@ -105,6 +114,45 @@ async function main([method, ...args]: string[]): Promise<void> {
     const tick = readTick(args[1]);
     const zone = args[2] === 'ALL' ? undefined : code(args[2],'preview zone');
     print(viewAt(rehearse(input,await packets(args.slice(3))),tick,zone));
+    return;
+  }
+  if (cueMethods.has(method) && args.length >= 1) {
+    const venue = scoreCatalogue(decodeJson(await readAtMost(args[0], MAX_VENUE_BYTES)));
+    let rest = args.slice(1);
+    let tick: number | undefined;
+    let zone: string | undefined;
+    if (rest.length > 0 && /^\d+$/.test(rest[0] ?? '')) {
+      tick = readTick(rest[0] ?? '');
+      rest = rest.slice(1);
+    }
+    if (rest.length > 0) {
+      const token = rest[0] ?? '';
+      if (token === 'ALL') {
+        rest = rest.slice(1);
+      } else if (venue.fixtures.some(fixture => fixture.zone === token)) {
+        zone = code(token, 'preview zone');
+        rest = rest.slice(1);
+      }
+    }
+    const report = rehearse(venue, await packets(rest));
+    let cues = report.cues;
+    if (tick !== undefined) {
+      cues = cues.filter(cue => cue.at === tick);
+    }
+    if (zone !== undefined) {
+      cues = cues.filter(cue => cue.zone === zone);
+    }
+    print({
+      method,
+      tick: tick ?? null,
+      zone: zone ?? 'ALL',
+      edition: report.edition,
+      fingerprint: report.fingerprint,
+      cues,
+      commonCues: cues,
+      flashes: cues,
+      summary: summarizeCues(cues),
+    });
     return;
   }
   throw new CueError('invalid',usage.join('\n'));

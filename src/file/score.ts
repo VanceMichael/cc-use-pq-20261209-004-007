@@ -7,6 +7,15 @@ export const MAX_TICK = 120_000;
 export const MAX_TRACKS = 64;
 export const MAX_RUNS = 512;
 export const MAX_EVENTS = 8192;
+export const MAX_CUES = 64;
+
+/**
+ * Tag introducing the optional trailing common-cue section of a score body.
+ * Packets without cues keep the original v1 body layout byte-for-byte; a
+ * present cue section is self-delimiting and still covered by the envelope
+ * checksum.
+ */
+const CUE_SECTION_TAG = 0x43;
 
 export type RGB = readonly [number, number, number];
 export type Mode = 'exclusive' | 'add';
@@ -25,12 +34,60 @@ export interface Track {
   runs: Run[];
 }
 
+/**
+ * A common cue (公共提示): one instantaneous flash at `at` on `fixture`.
+ * `colour` is a palette index and `level` is the 0..63 brightness, matching
+ * run encoding. Several scores may declare the same `id`/`at`/`fixture` cue;
+ * rehearsal collapses those declarations into a single reviewed occurrence.
+ */
+export interface Cue {
+  id: string;
+  at: number;
+  fixture: string;
+  colour: number;
+  level: number;
+}
+
+/**
+ * Permissive declaration shape accepted from hand-built scores or JSON-like
+ * callers. `normalizeCue` resolves the common field-name aliases and applies
+ * the same range/identifier validation as the binary reader.
+ */
+export interface CueLike {
+  id?: string;
+  name?: string;
+  cue?: string;
+  at?: number;
+  tick?: number;
+  time?: number;
+  fixture?: string;
+  fixtureId?: string;
+  target?: string;
+  device?: string;
+  lamp?: string;
+  colour?: number;
+  color?: number;
+  level?: number;
+  brightness?: number;
+}
+
+export function normalizeCue(input: CueLike): Cue {
+  return {
+    id: code(input.id ?? input.name ?? input.cue, 'cue id'),
+    at: natural(input.at ?? input.tick ?? input.time, 'cue tick', MAX_TICK),
+    fixture: code(input.fixture ?? input.fixtureId ?? input.target ?? input.device ?? input.lamp, 'cue fixture'),
+    colour: natural(input.colour ?? input.color, 'cue palette index', 255),
+    level: natural(input.level ?? input.brightness, 'cue brightness', 63),
+  };
+}
+
 export interface Score {
   edition: string;
   title: string;
   producer: string;
   palette: RGB[];
   tracks: Track[];
+  cues?: CueLike[];
 }
 
 function readPalette(cursor: Cursor): RGB[] {
@@ -128,6 +185,19 @@ export function encodeScore(score: Score): Buffer {
     writer.u16(compiled.length);
     writer.put(compiled);
   }
+  const cues = score.cues ?? [];
+  if (cues.length) {
+    writer.u8(CUE_SECTION_TAG);
+    writer.u8(natural(cues.length, 'cue count', MAX_CUES, 1));
+    for (const raw of cues) {
+      const cue = normalizeCue(raw);
+      writer.id(cue.id, 'cue id');
+      writer.u24(cue.at);
+      writer.id(cue.fixture, 'cue fixture');
+      writer.u8(natural(cue.colour, 'cue palette index', score.palette.length - 1));
+      writer.u8(cue.level);
+    }
+  }
   const body = writer.build();
   const frame = new Encoder();
   frame.put(magic);
@@ -184,6 +254,28 @@ export function decodeScore(bytes: Buffer): Score & { fingerprint: string } {
     }
     tracks.push(track);
   }
+  const cues: Cue[] = [];
+  if (cursor.remaining > 0) {
+    const tag = cursor.u8();
+    if (tag !== CUE_SECTION_TAG) {
+      throw new CueError('invalid', 'unexpected trailing bytes after tracks', cursor.position - 1);
+    }
+    const cueCount = natural(cursor.u8(), 'cue count', MAX_CUES, 1);
+    for (let index = 0; index < cueCount; index += 1) {
+      const id = cursor.id('cue id');
+      const at = natural(cursor.u24(), 'cue tick', MAX_TICK);
+      const fixture = cursor.id('cue fixture');
+      const colour = natural(cursor.u8(), 'cue palette index', palette.length - 1);
+      const level = natural(cursor.u8(), 'cue brightness', 63);
+      cues.push({ id, at, fixture, colour, level });
+    }
+  }
   cursor.end();
-  return { edition, title, producer, palette, tracks, fingerprint: fingerprint.toString('hex') };
+  const decoded: Score & { fingerprint: string } = {
+    edition, title, producer, palette, tracks, fingerprint: fingerprint.toString('hex'),
+  };
+  if (cues.length) {
+    decoded.cues = cues;
+  }
+  return decoded;
 }

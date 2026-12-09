@@ -2,6 +2,7 @@ import { CueError } from '../file/octets.js';
 import type { RGB } from '../file/score.js';
 import type { LampView, Rehearsal } from './report.js';
 import type { PowerReport, PowerSlice } from './load.js';
+import { diffCues, type CueDifference } from './cues.js';
 
 export interface LampDifference {
   fixture: string;
@@ -148,11 +149,13 @@ export function compareRehearsals(before: Rehearsal, after: Rehearsal) {
     }
     branches.push(...compareCircuit(old,next));
   }
+  const cues = diffCues(before.cues ?? before.commonCues ?? [], after.cues ?? after.commonCues ?? []);
   return {
     edition:before.edition,
     source:{before:before.fingerprint,after:after.fingerprint},
     outcome:{before:before.outcome,after:after.outcome},
     lamps: lamps.sort((a,b) => a.start - b.start || a.fixture.localeCompare(b.fixture)),
     branches: branches.sort((a,b) => a.start - b.start || a.circuit.localeCompare(b.circuit)),
+    cues,
   };
 }
